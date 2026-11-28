@@ -51,9 +51,12 @@ DBOptions = [
     {cache_enable, true | false},
     {cache_exp_time, TTLSeconds::integer()},
 
-    {size, PoolSize::non_neg_integer()}, % the size of the connection pool - defaults to 5
-    {max_overflow, MaxOverflow::non_neg_integer()} % the maximum number of temporary extra workers that can be created past the `size' just above - defaults to 10
-    %% the sum size + max_overflow effectively controls how many concurrent mysql queries can run
+    {size, PoolSize::non_neg_integer()}, % the number of pool workers, each holding its database connection open - defaults to 30
+                                          % (also accepted as db_pool_size)
+    {max_overflow, MaxOverflow::non_neg_integer()} % temporary extra workers past `size' - defaults to 0 (also accepted as
+                                          % db_pool_max_overflow). Keep it at 0 unless connections are scarce: while the pool is in
+                                          % overflow, every check-in closes a connection that the next check-out reopens.
+    %% the sum size + max_overflow effectively controls how many concurrent queries can run
 ]
 
 CacheOptions = [

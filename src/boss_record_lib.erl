@@ -115,12 +115,16 @@ belongs_to_types(Module) when is_atom(Module) ->
 
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% Every find by conditions comes through here. code:ensure_loaded/1 is a call to the code
+%% server even for a loaded module, so ask the code server only when the module is not loaded:
+%% otherwise queries wait whenever the code server is busy, for example searching the code
+%% path for a module that does not exist.
 ensure_loaded(Module) ->
-    case code:ensure_loaded(Module) of
-        {module, Module} ->
+    case erlang:module_loaded(Module) orelse code:ensure_loaded(Module) =:= {module, Module} of
+        true ->
             Exports = Module:module_info(exports),
             proplists:get_value(attribute_names, Exports) =:= 1;
-        _ -> false
+        false -> false
     end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%

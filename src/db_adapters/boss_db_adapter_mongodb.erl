@@ -194,7 +194,7 @@ read_cursor(Curs, _Max) ->
 execute_find(Conn, Conditions, Max, Skip, Sort, SortOrder,
 	     Collection) ->
     execute(Conn, fun() ->
-			  Selector = build_conditions(Conditions, {Sort, pack_sort_order(SortOrder)}),
+			  Selector = build_query(Conditions, Sort, SortOrder),
 			  case Max of
 			      all -> mongo:find(Collection, Selector, [], Skip);
 			      _ -> mongo:find(Collection, Selector, [], Skip, Max)
@@ -355,6 +355,17 @@ build_conditions(Conditions) ->
 
 build_conditions(Conditions, OrderBy) ->
     {'query', build_conditions(Conditions), orderby, OrderBy}.
+
+%% The selector of a find. Sort = undefined (no order_by given) sends no sort, so MongoDB
+%% returns the documents in the order of the plan it picks (collection or index order), without
+%% sorting every match in memory. The id attribute is stored as _id.
+build_query(Conditions, undefined, _SortOrder) ->
+    build_conditions(Conditions);
+build_query(Conditions, Sort, SortOrder) ->
+    build_conditions(Conditions, {sort_key(Sort), pack_sort_order(SortOrder)}).
+
+sort_key(id) -> '_id';
+sort_key(Key) -> Key.
 
 build_conditions1([], Acc) ->
     Acc;

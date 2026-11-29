@@ -6,6 +6,10 @@
 
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
+-ifdef(TEST).
+-export([adapter_sort/2]).
+-endif.
+
 -define(MAXDELAY, 10000).
 
 -record(state, {
@@ -119,7 +123,7 @@ handle_call({find, Type, Conditions, Max, Skip, Sort, SortOrder, Include} = Cmd,
     end;
 handle_call({find, Type, Conditions, Max, Skip, Sort, SortOrder, _}, _From, #state{ cache_enable = false } = State) ->
     {Adapter, Conn, _} = db_for_type(Type, State),
-    {reply, Adapter:find(Conn, Type, Conditions, Max, Skip, Sort, SortOrder), State};
+    {reply, Adapter:find(Conn, Type, Conditions, Max, Skip, adapter_sort(Adapter, Sort), SortOrder), State};
 
 handle_call({find_by_sql, Type, Sql, Parameters}, _From, State) ->
     {Adapter, Conn, _} = db_for_type(Type, State),
@@ -285,6 +289,13 @@ handle_info({'EXIT', _From, _Reason}, State) ->
 handle_info(_Info, State) ->
     {noreply, State}.
 
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% A find without order_by arrives with Sort = undefined. The MongoDB adapter then sends no
+%% sort; the other adapters keep their old default, the id attribute.
+adapter_sort(boss_db_adapter_mongodb, Sort) -> Sort;
+adapter_sort(_Adapter, undefined) -> id;
+adapter_sort(_Adapter, Sort) -> Sort.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 mongodb_connection_processes(#state{read_connection = ReadConn, write_connection = WriteConn}) ->

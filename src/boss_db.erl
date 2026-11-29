@@ -173,14 +173,17 @@ find(Type, Conditions) when is_list(Conditions) ->
 %% `limit' (maximum number of records to return), `offset' (number of records
 %% to skip), `order_by' (attribute to sort on), `descending' (whether to
 %% sort the values from highest to lowest), and `include' (list of belongs_to
-%% associations to pre-cache)
+%% associations to pre-cache). Without `order_by' the order of the result is
+%% whatever the database returns (with MongoDB: no sort is sent); pass an
+%% `order_by' whenever the order matters, also with `limit' and `offset'.
+%% `{order_by, id}' sorts on the record id.
 find(Type, Conditions, Options) ->
     find(Type, Conditions, Options, ?DEFAULT_TIMEOUT).
 
 find(Type, Conditions, Options, Timeout) ->
     Max = proplists:get_value(limit, Options, all),
     Skip = proplists:get_value(offset, Options, 0),
-    Sort = proplists:get_value(order_by, Options, id),
+    Sort = proplists:get_value(order_by, Options, undefined),
     SortOrder = case proplists:get_value(descending, Options) of
         true -> descending;
         _ -> ascending
@@ -205,12 +208,14 @@ sort_order(Options) ->
     end.
 
 %% @spec find_first( Type::atom() ) -> Record | undefined
-%% @doc Query for the first BossRecord of type `Type'.
+%% @doc Query for the first BossRecord of type `Type', in id order (with MongoDB the
+%% oldest one, as object ids start with their creation time).
 find_first(Type) ->
-    return_one(find(Type, [], [{limit, 1}])).
+    return_one(find(Type, [], [{limit, 1}, {order_by, id}])).
 
 %% @spec find_first( Type::atom(), Conditions ) -> Record | undefined
-%% @doc Query for the first BossRecord of type `Type' matching all of the given `Conditions'
+%% @doc Query for the first BossRecord of type `Type' matching all of the given `Conditions',
+%% in id order.
 find_first(Type, Conditions) ->
     find_first(Type, Conditions, ?DEFAULT_TIMEOUT).
 
@@ -218,7 +223,7 @@ find_first(Type, Conditions) ->
 %% @doc Query for the first BossRecord of type `Type' matching all of the given `Conditions',
 %% sorted on the attribute `Sort'.
 find_first(Type, Conditions, Timeout) when is_integer(Timeout) ->
-    return_one(find(Type, Conditions, [{limit, 1}], Timeout));
+    return_one(find(Type, Conditions, [{limit, 1}, {order_by, id}], Timeout));
 
 find_first(Type, Conditions, Sort) when is_atom(Sort) ->
     find_first(Type, Conditions, Sort, ?DEFAULT_TIMEOUT).
@@ -227,19 +232,21 @@ find_first(Type, Conditions, Sort, Timeout) ->
     return_one(find(Type, Conditions, [{limit, 1}, {order_by, Sort}], Timeout)).
 
 %% @spec find_last( Type::atom() ) -> Record | undefined
-%% @doc Query for the last BossRecord of type `Type'.
+%% @doc Query for the last BossRecord of type `Type', in id order (with MongoDB the
+%% newest one).
 find_last(Type) ->
-    return_one(find(Type, [], [{limit, 1}, descending])).
+    return_one(find(Type, [], [{limit, 1}, {order_by, id}, descending])).
 
 %% @spec find_last( Type::atom(), Conditions ) -> Record | undefined
-%% @doc Query for the last BossRecord of type `Type' matching all of the given `Conditions'
+%% @doc Query for the last BossRecord of type `Type' matching all of the given `Conditions',
+%% in id order.
 find_last(Type, Conditions) ->
     find_last(Type, Conditions, ?DEFAULT_TIMEOUT).
 
 %% @spec find_last( Type::atom(), Conditions, Sort ) -> Record | undefined
 %% @doc Query for the last BossRecord of type `Type' matching all of the given `Conditions'
 find_last(Type, Conditions, Timeout) when is_integer(Timeout) ->
-    return_one(find(Type, Conditions, [{limit, 1}, descending], Timeout));
+    return_one(find(Type, Conditions, [{limit, 1}, {order_by, id}, descending], Timeout));
 
 find_last(Type, Conditions, Sort) when is_atom(Sort) ->
     find_last(Type, Conditions, Sort, ?DEFAULT_TIMEOUT).

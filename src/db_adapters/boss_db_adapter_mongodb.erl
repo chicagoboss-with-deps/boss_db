@@ -6,6 +6,7 @@
 -export([execute/2, transaction/2]).
 -export([push/2, pop/2, dump/1]).
 -export([table_exists/2, get_migrations_table/1, migration_done/3]).
+-export([connection_processes/1]).
 
 -define(LOG(Name, Value), lager:debug("DEBUG: ~s: ~p~n", [Name, Value])).
 -type maybe(X)   :: X|undefined.
@@ -112,6 +113,21 @@ terminate({_, _, Connection, _,_,_}) ->
         rs_connection -> mongo:rs_disconnect(Connection)
     end.
 
+%% @doc The driver processes that hold the socket of a connection made by init/1. The pool
+%% worker that made the connection is linked to them, and the driver ends them (with reason
+%% normal) when it closes the connection after a socket error. A replica-set connection
+%% manages its member connections itself and gives none.
+connection_processes({_WriteMode, _ReadMode, Connection, _Database}) ->
+    socket_processes(Connection);
+connection_processes({_WriteMode, _ReadMode, Connection, _Database, _User, _Password}) ->
+    socket_processes(Connection);
+connection_processes(_) ->
+    [].
+
+socket_processes({connection, _Host, VSocket, SslSocket, _Timeout}) ->
+    [P || P <- [VSocket, SslSocket], is_pid(P)];
+socket_processes(_) ->
+    [].
 
 execute({WriteMode, ReadMode, Connection, Database}, Fun) ->
     mongo:do(WriteMode, ReadMode, Connection, Database, Fun) ;

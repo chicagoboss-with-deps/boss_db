@@ -260,9 +260,20 @@ code_change(_OldVsn, State, _Extra) ->
 handle_info(stop, State) ->
     {stop, shutdown, State};
 
-handle_info({'EXIT', _From, 'normal'}, State) when State#state.adapter=:=boss_db_adapter_mongodb ->
-    %% Mongo Driver links and kills connection with each request, so capture it here and ignore it
-    {noreply, State};
+handle_info({'EXIT', From, 'normal'}, State) when State#state.adapter=:=boss_db_adapter_mongodb ->
+    %% The MongoDB driver links every cursor to this worker, and a cursor exits normally when it is
+    %% done: ignore those. The process that holds the connection's socket also exits normally, when
+    %% the driver closes the connection after a socket error (the server restarted, the connection
+    %% was cut). Every later call on this worker would then fail with {connection_failure, _, closed},
+    %% so reconnect.
+    case lists:member(From, mongodb_connection_processes(State)) of
+        true ->
+            _ = lager:warning("boss_db: the database connection was closed; reconnecting"),
+            close_connections(State),
+            handle_cast({try_connect, State#state.options}, State#state{connection_state = disconnected});
+        false ->
+            {noreply, State}
+    end;
 handle_info({'EXIT', _From, _Reason}, State) when State#state.connection_state == connected ->
     {ok, Tref} = setup_reconnect(State),
     {noreply, State#state { connection_state = disconnected, connection_delay = State#state.connection_delay * 2,
@@ -273,6 +284,17 @@ handle_info({'EXIT', _From, _Reason}, State) ->
 
 handle_info(_Info, State) ->
     {noreply, State}.
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+mongodb_connection_processes(#state{read_connection = ReadConn, write_connection = WriteConn}) ->
+    boss_db_adapter_mongodb:connection_processes(ReadConn) ++
+        boss_db_adapter_mongodb:connection_processes(WriteConn).
+
+close_connections(#state{adapter = Adapter, read_connection = ReadConn, write_connection = WriteConn,
+                         shards = Shards}) ->
+    terminate_connections(Adapter, ReadConn, WriteConn),
+    lists:foreach(fun({A, RC, WC}) -> terminate_connections(A, RC, WC) end, Shards).
 
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%

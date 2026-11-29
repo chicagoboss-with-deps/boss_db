@@ -176,12 +176,22 @@ find(Conn, Type, Conditions, Max, Skip, Sort, SortOrder) when is_atom(Type),
                 {ok, Curs} ->
                     lists:map(fun(Row) ->
 				      mongo_tuple_to_record(Type, Row)
-			      end, mongo:rest(Curs));
+			      end, read_cursor(Curs, Max));
                 {failure, Reason} -> {error, Reason}
 
             end;
         false -> {error, {module_not_loaded, Type}}
     end.
+
+%% The limit reaches the server only as the size of the first batch (see execute_find/7), and
+%% rest/1 would go on to fetch every later batch. Take at most Max documents and close the
+%% cursor, which also releases it on the server.
+read_cursor(Curs, Max) when is_integer(Max), Max > 0 ->
+    Rows = mongo:take(Max, Curs),
+    mongo:close_cursor(Curs),
+    Rows;
+read_cursor(Curs, _Max) ->
+    mongo:rest(Curs).
 
 execute_find(Conn, Conditions, Max, Skip, Sort, SortOrder,
 	     Collection) ->

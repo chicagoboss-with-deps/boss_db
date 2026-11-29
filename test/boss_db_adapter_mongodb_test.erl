@@ -97,3 +97,22 @@ pack_value_test() ->
 %% 		 ?debugVal(Result),
 %% 		 is_list(Result)
 %% 	    end).
+
+%% A cursor over documents that are all in its first batch (cursor id 0), so it needs no server.
+cursor(Docs) ->
+    mongo_cursor:cursor({test_db, no_connection}, test_collection, 0, {0, Docs}).
+
+docs(N) ->
+    [{'_id', {<<I:96>>}, n, I} || I <- lists:seq(1, N)].
+
+read_cursor_takes_at_most_the_limit_test() ->
+    Cursor = cursor(docs(5)),
+    ?assertEqual(docs(2), ?T_MODULE:read_cursor(Cursor, 2)),
+    ?assert(mongo_cursor:is_closed(Cursor)).
+
+read_cursor_with_a_limit_above_the_count_returns_everything_test() ->
+    ?assertEqual(docs(3), ?T_MODULE:read_cursor(cursor(docs(3)), 10)).
+
+read_cursor_without_a_limit_returns_everything_test() ->
+    ?assertEqual(docs(5), ?T_MODULE:read_cursor(cursor(docs(5)), all)),
+    ?assertEqual([], ?T_MODULE:read_cursor(cursor([]), all)).

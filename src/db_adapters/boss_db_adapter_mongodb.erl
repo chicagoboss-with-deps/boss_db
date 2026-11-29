@@ -174,9 +174,7 @@ find(Conn, Type, Conditions, Max, Skip, Sort, SortOrder) when is_atom(Type),
 			       Collection),
             case Res of
                 {ok, Curs} ->
-                    lists:map(fun(Row) ->
-				      mongo_tuple_to_record(Type, Row)
-			      end, read_cursor(Curs, Max));
+                    lists:map(record_decoder(Type), read_cursor(Curs, Max));
                 {failure, Reason} -> {error, Reason}
 
             end;
@@ -500,25 +498,46 @@ type_to_collection_name(Type) when is_list(Type) ->
 
 % Convert a tuple return by the MongoDB driver to a Boss record
 mongo_tuple_to_record(Type, Row) ->
-    MongoDoc           = tuple_to_proplist(Row),
-    AttributeTypes	= boss_record_lib:attribute_types(Type),
-    AttributeNames	= boss_record_lib:attribute_names(Type),
-    Args                = mongo_make_args(Type, MongoDoc, AttributeTypes,
-					  AttributeNames),
-    apply(Type, new, Args).
+    (record_decoder(Type))(Row).
 
+%% @doc A fun that converts documents of model Type into records. The model's attribute names
+%% and types and its belongs_to types are looked up once, when the fun is made, so a query
+%% decodes all its documents with one lookup instead of two per document plus one per `*_id'
+%% attribute (each lookup builds a dummy record through Type:module_info(exports)).
+record_decoder(Type) ->
+    DummyRecord    = boss_record_lib:dummy_record(Type),
+    AttributeTypes = DummyRecord:attribute_types(),
+    AttributeNames = DummyRecord:attribute_names(),
+    Unpackers      = [attribute_unpacker(Type, AttrName, AttributeTypes, DummyRecord)
+                      || AttrName <- AttributeNames],
+    fun(Row) ->
+            MongoDoc = tuple_to_proplist(Row),
+            apply(Type, new, [Unpack(MongoDoc) || Unpack <- Unpackers])
+    end.
 
-mongo_make_args(Type, MongoDoc, AttributeTypes, AttributeNames) ->
-    lists:map(fun
-		  (id) ->
-		      MongoValue = attr_value(id, MongoDoc),
-		      unpack_id(Type, MongoValue);
-		  (AttrName) ->
-		      MongoValue = attr_value(AttrName, MongoDoc),
-		      ValueType = proplists:get_value(AttrName, AttributeTypes),
-              unpack_value(Type, AttrName, MongoValue, ValueType)
-	      end,
-              AttributeNames).
+attribute_unpacker(Type, id, _AttributeTypes, _DummyRecord) ->
+    fun(MongoDoc) -> unpack_id(Type, attr_value(id, MongoDoc)) end;
+attribute_unpacker(_Type, AttrName, AttributeTypes, DummyRecord) ->
+    ValueType = proplists:get_value(AttrName, AttributeTypes),
+    IdType    = foreign_id_type(AttrName, DummyRecord),
+    fun(MongoDoc) -> unpack_value(IdType, attr_value(AttrName, MongoDoc), ValueType) end.
+
+%% The record type that a `*_id' attribute refers to, as a string: the belongs_to type of the
+%% attribute's name without `_id', or that name itself. undefined for other attributes.
+foreign_id_type(AttrName, DummyRecord) ->
+    case is_id_attr(AttrName) of
+        true ->
+            BelongsToTypes=DummyRecord:belongs_to_types(),
+            AttrNameAtom=list_to_atom(string:join(lists:reverse(tl(lists:reverse(string:tokens(atom_to_list(AttrName), "_")))),"_")), % drop _id from the end
+            case proplists:get_value(AttrNameAtom,BelongsToTypes) of
+                undefined ->
+                    atom_to_list(AttrNameAtom);
+                RealAttrType ->
+                    atom_to_list(RealAttrType)
+            end;
+        false ->
+            undefined
+    end.
 
 mongo_regex_options_for_re_module_options(Options) ->
     mongo_regex_options_for_re_module_options(Options, []).
@@ -571,24 +590,15 @@ pack_value([H|T]) when is_integer(H) -> list_to_binary([H|T]);
 pack_value({integers, List}) -> List;
 pack_value(V) -> V.
 
-unpack_value(_, _AttrName, [H|T], _ValueType) when is_integer(H) ->
+% IdType is the record type of a `*_id' attribute (see foreign_id_type/2), otherwise undefined.
+unpack_value(_IdType, [H|T], _ValueType) when is_integer(H) ->
     {integers, [H|T]};
-unpack_value(_, _AttrName, {_, _, _} = Value, datetime) ->
+unpack_value(_IdType, {_, _, _} = Value, datetime) ->
     calendar:now_to_datetime(Value);
-unpack_value(RecordType, AttrName, Value, ValueType) ->
-    case is_id_attr(AttrName) and (Value =/= "") of
-        true ->
-            BelongsToTypes=RecordType:belongs_to_types(boss_record:new(RecordType,[])),
-            AttrNameAtom=list_to_atom(string:join(lists:reverse(tl(lists:reverse(string:tokens(atom_to_list(AttrName), "_")))),"_")), % drop _id from the end
-            case proplists:get_value(AttrNameAtom,BelongsToTypes) of
-                undefined ->
-                    unpack_id(atom_to_list(AttrNameAtom),Value);
-                RealAttrType ->
-                    unpack_id(atom_to_list(RealAttrType),Value)
-            end;
-        false ->
-            boss_record_lib:convert_value_to_type(Value, ValueType)
-    end.
+unpack_value(IdType, Value, _ValueType) when IdType =/= undefined, Value =/= "" ->
+    unpack_id(IdType, Value);
+unpack_value(_IdType, Value, ValueType) ->
+    boss_record_lib:convert_value_to_type(Value, ValueType).
 
 id_type_from_foreign_key(ForeignKey) ->
     Tokens = string:tokens(atom_to_list(ForeignKey), "_"),

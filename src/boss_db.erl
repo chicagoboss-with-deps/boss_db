@@ -373,24 +373,33 @@ execute(Commands, Params, Timeout) ->
 transaction(TransactionFun) ->
     transaction(TransactionFun, ?DEFAULT_TIMEOUT).
 
+%% The worker goes back to the pool, and the calling process leaves transaction mode, also
+%% when the fun raises an exception.
 transaction(TransactionFun, Timeout) ->
     Worker = poolboy:checkout(?POOLNAME, true, Timeout),
-    State = gen_server:call(Worker, state, Timeout),
-    put(boss_db_transaction_info, State),
-    {reply, Reply, State} =
-        boss_db_controller:handle_call({transaction, TransactionFun},
-                                       undefined, State),
-    put(boss_db_transaction_info, undefined),
-    poolboy:checkin(?POOLNAME, Worker),
-    Reply.
+    try
+        State = gen_server:call(Worker, state, Timeout),
+        put(boss_db_transaction_info, State),
+        {reply, Reply, State} =
+            boss_db_controller:handle_call({transaction, TransactionFun},
+                                           undefined, State),
+        Reply
+    after
+        put(boss_db_transaction_info, undefined),
+        poolboy:checkin(?POOLNAME, Worker)
+    end.
 
 mock_transaction(TransactionFun) ->
     Worker = poolboy:checkout(?POOLNAME, true, ?DEFAULT_TIMEOUT),
-    State = gen_server:call(Worker, state, ?DEFAULT_TIMEOUT),
-    put(boss_db_transaction_info, State),
-    TransactionFun(),
-    put(boss_db_transaction_info, undefined),
-    poolboy:checkin(?POOLNAME, Worker).
+    try
+        State = gen_server:call(Worker, state, ?DEFAULT_TIMEOUT),
+        put(boss_db_transaction_info, State),
+        TransactionFun()
+    after
+        put(boss_db_transaction_info, undefined),
+        poolboy:checkin(?POOLNAME, Worker)
+    end,
+    ok.
 
 %% @spec save_record( BossRecord ) -> {ok, SavedBossRecord} | {error, [ErrorMessages]}
 %% @doc Save (that is, create or update) the given BossRecord in the database.

@@ -84,3 +84,11 @@ lambda(_Event, _EventInfo,_UserInfo) ->
 
 
 
+
+%% With no watcher for the record, an update is answered without building records: the id here
+%% names no model, which would make activate_record/2 fail.
+updated_without_watchers_is_answered_at_once_test() ->
+    State = #state{},
+    ?assertMatch({reply, ok, _},
+                 boss_news_controller:handle_call({updated, "no_such_model_here-1", [{name, "a"}], [{name, "b"}]},
+                                                  {self(), make_ref()}, State)).

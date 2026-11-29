@@ -198,8 +198,16 @@ handle_call({updated, Id, OldAttrs, NewAttrs}, _From, State0) ->
     IdWatchers          = make_id_watchers(Id, State),
     WildcardWatchers    = make_wildcard_watchers(State, Module),
 
-    AllWatchers         = IdWatchers ++ WildcardWatchers,
+    case IdWatchers ++ WildcardWatchers of
+        [] ->
+            %% Nobody watches this record: comparing the attributes could only find that no
+            %% callback is due, and building both records costs more than the rest of the call.
+            {reply, ok, State};
+        AllWatchers ->
+            news_updated(Id, OldAttrs, NewAttrs, State, Module, AllWatchers)
+    end.
 
+news_updated(Id, OldAttrs, NewAttrs, State, Module, AllWatchers) ->
     OldRecord           = activate_record(Id, OldAttrs),
     OldAttributes       = OldRecord:attributes(),
 

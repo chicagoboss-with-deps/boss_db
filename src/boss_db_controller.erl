@@ -226,7 +226,11 @@ handle_cast({try_connect, Options}, State) when State#state.connection_state /= 
     _Failure ->
         reconnect_no_reply(Options, State, Adapter, CacheEnable, CacheTTL, CachePrefix)
     catch
-    _Error ->
+    %% Adapters signal a failed connect with errors as well as throws (the MongoDB adapter's
+    %% init/1 fails with a badmatch when the server cannot be reached). Retry with back-off in
+    %% every case: a crash here only makes poolboy start a new worker, which tries again at once.
+    Class:Reason ->
+        _ = lager:warning("boss_db: cannot connect to the database (~p:~p); retrying", [Class, Reason]),
         reconnect_no_reply(Options, State, Adapter, CacheEnable, CacheTTL, CachePrefix)
     end;
 
